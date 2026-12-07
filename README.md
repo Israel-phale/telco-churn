@@ -1,0 +1,5 @@
+# Telco Customer Churn Prediction & Retention Targeting
+
+## Project Brief
+
+This project builds an end-to-end customer churn prediction and retention targeting pipeline using the Telco Customer Churn dataset to maximize return on a limited retention budget. Churn is defined as a customer canceling their service within a 30-day prediction window (`Churn == 'Yes'`), scored at a fixed point in time with outcomes measured 30 days later. Because retention outreach capacity is finite, model performance is evaluated using **precision@top-10%** rather than relying solely on aggregate metrics like ROC-AUC. Finally, to align modeling with real business impact, customers are prioritized for intervention by expected financial uplift—calculated as $\text{Expected Savings} = P(\text{churn}) \times \text{CLV} \times \text{save\_rate} - \text{offer\_cost}$—rather than raw churn probability alone.
