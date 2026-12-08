@@ -1,3 +1,4 @@
+🚀 **Live Interactive Demo:** [Launch Telco Churn Retention App](https://streamlit.app)
 # 📡 Telco Customer Churn Prediction & Expected-Value Retention Engine
 
 An end-to-end machine learning and decision-optimization pipeline that predicts telecom customer churn, calibrates risk probabilities, and ranks retention interventions by **Expected Net Savings** (`P(churn) × 12-Month CLV × Save Rate − Offer Cost`).
