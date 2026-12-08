@@ -1,44 +1,29 @@
 from pathlib import Path
 import joblib
-import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.dummy import DummyClassifier
+from sklearn.frozen import FrozenEstimator
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
 
-from src.features import RANDOM_SEED, prepare_datasets
-
-
-def precision_at_k(y_true: np.ndarray, y_prob: np.ndarray, k_pct: float) -> float:
-    """Compute precision among the top k% highest-risk predicted customers."""
-    n_top = max(1, int(np.ceil(len(y_true) * k_pct)))
-    top_idx = np.argsort(y_prob)[::-1][:n_top]
-    return float(np.mean(y_true[top_idx]))
+from src.data import RANDOM_SEED, load_raw_data, split_data
+from src.evaluate import evaluate_predictions
+from src.features import build_preprocessor, engineer_features
 
 
-def evaluate_predictions(name: str, y_true: np.ndarray, y_prob: np.ndarray) -> dict:
-    """Compute ROC-AUC, PR-AUC, Brier score, and Precision@5%, 10%, 20%."""
-    return {
-        "Model": name,
-        "ROC-AUC": round(roc_auc_score(y_true, y_prob), 4),
-        "PR-AUC": round(average_precision_score(y_true, y_prob), 4),
-        "Brier Score": round(brier_score_loss(y_true, y_prob), 4),
-        "Precision@5%": round(precision_at_k(y_true, y_prob, 0.05), 4),
-        "Precision@10%": round(precision_at_k(y_true, y_prob, 0.10), 4),
-        "Precision@20%": round(precision_at_k(y_true, y_prob, 0.20), 4),
-    }
-
-
-def train_and_evaluate(
+def run_training_pipeline(
     csv_path: str | Path = "data/WA_Fn-UseC_-Telco-Customer-Churn.csv",
-    save_dir: str | Path = "models",
+    artifact_path: str | Path = "models/churn_pipeline.joblib",
 ) -> dict:
-    """Train Dummy, Logistic Regression, and LightGBM models and evaluate on Val & Test."""
-    splits = prepare_datasets(csv_path=csv_path)
-    X_train, y_train = splits["X_train"], splits["y_train"]
-    X_val, y_val = splits["X_val"], splits["y_val"]
-    X_test, y_test = splits["X_test"], splits["y_test"]
+    """Train Dummy, Logistic Regression, and Calibrated LightGBM, evaluate, and save."""
+    df = engineer_features(load_raw_data(csv_path))
+    X_train_raw, X_val_raw, X_test_raw, y_train, y_val, y_test = split_data(df)
+
+    preprocessor = build_preprocessor(X_train_raw)
+    X_train = preprocessor.fit_transform(X_train_raw)
+    X_val = preprocessor.transform(X_val_raw)
+    X_test = preprocessor.transform(X_test_raw)
 
     models = {
         "Majority Class (Dummy)": DummyClassifier(strategy="most_frequent"),
@@ -57,47 +42,36 @@ def train_and_evaluate(
         ),
     }
 
-    val_results = []
-    test_results = []
-    fitted_models = {}
-    val_probs = {}
-    test_probs = {}
-
+    test_rows = []
     for name, model in models.items():
         model.fit(X_train, y_train)
-        fitted_models[name] = model
-
-        p_val = model.predict_proba(X_val)[:, 1]
         p_test = model.predict_proba(X_test)[:, 1]
-        val_probs[name] = p_val
-        test_probs[name] = p_test
+        test_rows.append(evaluate_predictions(name, y_test, p_test))
 
-        val_results.append(evaluate_predictions(name, y_val, p_val))
-        test_results.append(evaluate_predictions(name, y_test, p_test))
+    calibrated_lgbm = CalibratedClassifierCV(FrozenEstimator(models["LightGBM"]), method="sigmoid")
+    calibrated_lgbm.fit(X_val, y_val)
+    p_cal_test = calibrated_lgbm.predict_proba(X_test)[:, 1]
+    test_rows.append(evaluate_predictions("LightGBM (Calibrated)", y_test, p_cal_test))
 
-    Path(save_dir).mkdir(parents=True, exist_ok=True)
+    median_charge = float(X_train_raw["MonthlyCharges"].median())
+
+    Path(artifact_path).parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(
         {
-            "models": fitted_models,
-            "preprocessor": splits["preprocessor"],
-            "feature_names": splits["feature_names"],
+            "preprocessor": preprocessor,
+            "model": calibrated_lgbm,
+            "raw_lgbm": models["LightGBM"],
+            "feature_names": preprocessor.get_feature_names_out().tolist(),
+            "median_charge": median_charge,
         },
-        Path(save_dir) / "churn_models.joblib",
+        artifact_path,
     )
 
-    return {
-        "splits": splits,
-        "models": fitted_models,
-        "val_table": pd.DataFrame(val_results),
-        "test_table": pd.DataFrame(test_results),
-        "val_probs": val_probs,
-        "test_probs": test_probs,
-    }
+    return {"test_table": pd.DataFrame(test_rows), "artifact_path": str(artifact_path)}
 
 
 if __name__ == "__main__":
-    results = train_and_evaluate()
-    print("=== VALIDATION SET COMPARISON ===")
-    print(results["val_table"].to_string(index=False))
-    print("\n=== TEST SET COMPARISON ===")
-    print(results["test_table"].to_string(index=False))
+    out = run_training_pipeline()
+    print("=== TEST SET EVALUATION ===")
+    print(out["test_table"].to_string(index=False))
+    print(f"\nSaved production artifact to: {out['artifact_path']}")
