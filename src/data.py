@@ -3,13 +3,18 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 
 RANDOM_SEED = 42
+PUBLIC_TELCO_URL = (
+    "https://githubusercontent.com"
+    "master/data/Telco-Customer-Churn.csv"
+)
 
 
 def load_raw_data(
     csv_path: str | Path = "data/WA_Fn-UseC_-Telco-Customer-Churn.csv",
 ) -> pd.DataFrame:
-    """Load raw Telco CSV and drop identifier and post-hoc TotalCharges column."""
-    df = pd.read_csv(csv_path)
+    """Load raw Telco CSV locally, falling back to the public IBM dataset URL if absent."""
+    source = csv_path if Path(csv_path).exists() else PUBLIC_TELCO_URL
+    df = pd.read_csv(source)
     return df.drop(columns=["customerID", "TotalCharges"], errors="ignore")
 
 
